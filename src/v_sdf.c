@@ -1,5 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
-
+/* LOCAL CVC FIX 2026-12-16 - preserve SDF timing-check edges in rd_port_tchk. */
 /* === INSERT LICENSE ===
 
 OSS CVC dual licensing modified Artistic Open Source Software License
@@ -4050,7 +4050,8 @@ static int32 rd_port_tchk(FILE *f, struct tcterm_t *tctp)
    tctp->tnam = __pv_stralloc(pnam); 
    tctp->ti1 = i1;
    tctp->ti2 = i2;
-   tctp->eval = eval;
+   /* The edge was consumed by rd_edge_ident above. The nested port
+      normally has NOEDGE and must not erase the outer edge. */
    if (__toktyp != RPAR)
     {
      __pv_ferr(1363, "port_edge ending ) expected - %s read", prt_sdftok());
