@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: paired checks and tristate paths. */
 
 /* === INSERT LICENSE ===
 
@@ -7789,6 +7790,80 @@ static void chkst_sdfannotate_enable(struct st_t *stp, struct tskcall_t *tkcp,
  * ROUTINES TO FIX UP AND CHECK SPECIFY SECTION
  */
 
+/* Scalar conditional path fallback: only consider ifnone if no
+ * condition on this exact pair is enabled. Otherwise the simulator can
+ * incorrectly select a shorter default delay during a tie. */
+static void qualify_fallback(struct xpnd_pthel_t **group, int32 last)
+{
+ int32 i;
+ struct expr_t *orx, *x;
+ struct spcpth_t *p, *fallback;
+ orx = NULL;
+ fallback = NULL;
+ for (i = 0; i <= last; i++)
+  {
+   p = group[i]->pthp;
+   if (p->last_pein != 0 || p->last_peout != 0 || p->pthedge != NOEDGE
+    || p->peins[0].penp->n_isavec || p->peouts[0].penp->n_isavec
+    || p->pth_gone) return;
+   if (p->pth_ifnone) fallback = p;
+   else if (!p->pthcondx || p->pthcondx->szu.xclen != 1) return;
+  }
+ if (!fallback) return;
+ for (i = 0; i <= last; i++)
+  {
+   p = group[i]->pthp;
+   if (p == fallback) continue;
+   if (!orx) orx = __copy_expr(p->pthcondx);
+   else
+    {
+     x = (struct expr_t *) __my_malloc(sizeof(*x));
+     __init_xnd(x);
+     x->optyp = BOOLOR;
+     x->lu.x = orx;
+     x->ru.x = __copy_expr(p->pthcondx);
+     x->szu.xclen = 1;
+     orx = x;
+    }
+  }
+ if (!orx) return;
+ x = (struct expr_t *) __my_malloc(sizeof(*x));
+ __init_xnd(x);
+ x->optyp = NOT;
+ x->lu.x = orx;
+ x->szu.xclen = 1;
+ fallback->pthcondx = x;
+}
+
+/* An SDF writer can distinguish enable and disable on a simple
+ * six-delay tristate path. Give the two input edges separate storage
+ * before SDF matching. A non-edge IOPATH still matches both entries. */
+static void split_tristate_edges(struct spfy_t *sp)
+{
+ struct spcpth_t *p, *q;
+ struct paramlst_t *a;
+ int32 n;
+ for (p = sp->spcpths; p; p = p->spcpthnxt)
+  {
+   if (p->pth_gone || p->pthedge != NOEDGE || p->last_pein != 0
+    || p->last_peout != 0 || p->peouts[0].penp->iotyp != IO_BID) continue;
+   for (n = 0, a = p->pth_du.pdels; a; a = a->pmlnxt) n++;
+   if (n != 6) continue;
+   q = (struct spcpth_t *) __my_malloc(sizeof(*q));
+   *q = *p;
+   q->pth_du.pdels = __copy_dellst(p->pth_du.pdels);
+   q->peins = (struct pathel_t *) __my_malloc(sizeof(struct pathel_t));
+   q->peouts = (struct pathel_t *) __my_malloc(sizeof(struct pathel_t));
+   *q->peins = *p->peins;
+   *q->peouts = *p->peouts;
+   if (p->pthcondx) q->pthcondx = __copy_expr(p->pthcondx);
+   p->pthedge = E_POSEDGE;
+   q->pthedge = E_NEGEDGE;
+   p->spcpthnxt = q;
+   p = q;
+  }
+}
+
 /*
  * check specparams
  */
@@ -7838,6 +7913,7 @@ extern void __chkfix_spfy(void)
     }
    /* use all module paths to check for sdpds multiple same paths withs conds */
    chk_rep_sdpds(spfp);
+   if (__pv_err_cnt == 0) split_tristate_edges(spfp);
   }
 
  /* check timing checks */
@@ -8276,6 +8352,7 @@ static void chk_rep_sdpds(struct spfy_t *spfp)
         "path in sdpd same path group illegally simple - needs edge or conditon");
       }
     }
+   if (has_ifnone && __pv_err_cnt == 0) qualify_fallback(xpth_equivs, last_xpi);
   }
 
  /* free the expanded path list */
@@ -8522,7 +8599,7 @@ static int32 chk_1tchk(struct tchk_t *tcp)
      __free_dellst(dhdr);
     }
    /* this is removal half limit but kept in original not added recovery */
-   else if (tcp->tchktyp == TCHK_SETUPHOLD)
+   else if (tcp->tchktyp == TCHK_RECREM)
     {
      dhdr = __copy_dellst(tcp->tclim2_du.pdels);
      __chk_spec_delay(dhdr->plxndp, "recrem second (removal) limit");

@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 
 /* === INSERT LICENSE ===
 
@@ -5508,6 +5509,9 @@ static struct tchk_t *copy1_tchk(struct tchk_t *otcp)
   ntcp->startcondx = __copy_expr(otcp->startcondx);
  if (otcp->chkxp != NULL) ntcp->chkxp = __copy_expr(otcp->chkxp);
  if (otcp->chkcondx != NULL) ntcp->chkcondx = __copy_expr(otcp->chkcondx);
+
+ if (otcp->delayed_refx != NULL) ntcp->delayed_refx = __copy_expr(otcp->delayed_refx);
+ if (otcp->delayed_datx != NULL) ntcp->delayed_datx = __copy_expr(otcp->delayed_datx);
 
  /* know 1st delay limit always required - always CMPLST here */
  ntcp->tclim_du.pdels = __copy_dellst(otcp->tclim_du.pdels);

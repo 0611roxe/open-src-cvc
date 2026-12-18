@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: native timing pins. */
 
 /* === INSERT LICENSE ===
 
@@ -7189,6 +7190,162 @@ static struct ctev_t *alloc_ctev(union del_u du, int32 del_rep,
  return(ctevp);
 }
 
+extern word64 __get_del_inum(union del_u, word32, int32);
+extern char *__msg2_blditree(char *, struct itree_t *);
+
+/* An edge of each shared delayed pin is one node. The undelayed
+ * terminals still feed timing checks, only the functional logic sees
+ * these delayed edges. Values are in design ticks after SDF rounding. */
+struct tc_pin {
+ struct sy_t *sym;
+ struct gate_t *driver;
+ word64 lag[2];
+ word64 *table;
+};
+
+static struct tc_pin *find_tc_pin(struct tc_pin *pins, int32 *n,
+ struct mod_t *mdp, struct expr_t *x)
+{
+ int32 i;
+ struct gate_t *gp;
+ struct tc_pin *pin;
+
+ if (x == NULL) return(NULL);
+ for (i = 0; i < *n; i++)
+  if (pins[i].sym == x->lu.sy) return(&pins[i]);
+ for (i = 0; i < mdp->mgnum; i++)
+  {
+   gp = &mdp->mgates[i];
+   if (gp->gmsym != __ca1bit_syp || gp->gpins[0]->optyp != ID
+    || gp->gpins[0]->lu.sy != x->lu.sy) continue;
+   pin = &pins[(*n)++];
+   pin->sym = x->lu.sy;
+   pin->driver = gp;
+   pin->table = NULL;
+   return(pin);
+  }
+ __pv_ferr(3515, "missing driver for delayed timing pin %s", x->lu.sy->synam);
+ return(NULL);
+}
+
+/* Raise 'to' until to >= from - signed_limit. */
+static int32 tc_raise(word64 *to, word64 from, word64 mag, int32 neg)
+{
+ word64 bound;
+ if (!neg && from <= mag) return(FALSE);
+ bound = neg ? from + mag : from - mag;
+ if (neg && bound < from)
+  {
+   __pv_ferr(3515, "delayed timing pin offset overflow");
+   return(FALSE);
+  }
+ if (*to >= bound) return(FALSE);
+ *to = bound;
+ return(TRUE);
+}
+
+static int32 solve_tc_pair(struct tchk_t *tc, int32 inum, struct tc_pin *r,
+ struct tc_pin *d)
+{
+ int32 i, j, chg, signs;
+ word64 lim1, lim2, ref, data;
+ signs = tc->sdf_neg_limits == NULL ? 0 : tc->sdf_neg_limits[inum];
+ lim1 = __get_del_inum(tc->tclim_du, tc->tc_delrep, inum);
+ lim2 = __get_del_inum(tc->tclim2_du, tc->tc_delrep2, inum);
+ chg = FALSE;
+ for (i = 0; i < 2; i++)
+  {
+   if (tc->startedge == (i ? E_NEGEDGE : E_POSEDGE)) continue;
+   for (j = 0; j < 2; j++)
+    {
+     if (tc->chkedge == (j ? E_NEGEDGE : E_POSEDGE)) continue;
+     ref = r == NULL ? 0 : r->lag[i];
+     data = d == NULL ? 0 : d->lag[j];
+     /* $setuphold is clock,data. $recrem is async,clock. */
+     if (tc->tchktyp == TCHK_SETUPHOLD)
+      {
+       if (r) chg |= tc_raise(&r->lag[i], data, lim1, signs & 1);
+       if (d) chg |= tc_raise(&d->lag[j], ref, lim2, signs & 2);
+      }
+     else
+      {
+       if (d) chg |= tc_raise(&d->lag[j], ref, lim1, signs & 1);
+       if (r) chg |= tc_raise(&r->lag[i], data, lim2, signs & 2);
+      }
+    }
+  }
+ return(chg);
+}
+
+/* Solve shared reference/data constraints to the least nonnegative
+ * offsets. Run after annotation, before event layout and code generation.
+ * Use the simulator's per-instance fall/rise/Z/X gate delay table. */
+static void prep_delayed_pins(struct mod_t *mdp)
+{
+ struct tc_pin *pins, *r, *d, *pin;
+ struct tchk_t *tc;
+ int32 i, k, n, cap, pass, changed;
+ word64 *row, a, b;
+
+ if (mdp->mspfy == NULL) return;
+ cap = 0;
+ for (tc = mdp->mspfy->tchks; tc; tc = tc->tchknxt)
+  if (!tc->tc_gone && (tc->delayed_refx || tc->delayed_datx)) cap += 2;
+ if (cap == 0) return;
+ pins = (struct tc_pin *) __my_malloc(cap*sizeof(*pins));
+ n = 0;
+ for (tc = mdp->mspfy->tchks; tc; tc = tc->tchknxt)
+  {
+   if (tc->tc_gone) continue;
+   find_tc_pin(pins, &n, mdp, tc->delayed_refx);
+   find_tc_pin(pins, &n, mdp, tc->delayed_datx);
+  }
+ if (__pv_err_cnt != 0) goto done;
+ for (i = 0; i < mdp->flatinum; i++)
+  {
+   for (k = 0; k < n; k++) pins[k].lag[0] = pins[k].lag[1] = 0;
+   for (pass = 0; pass <= 2*n; pass++)
+    {
+     changed = FALSE;
+     for (tc = mdp->mspfy->tchks; tc; tc = tc->tchknxt)
+      {
+       if (tc->tc_gone || !(tc->delayed_refx || tc->delayed_datx)) continue;
+       r = find_tc_pin(pins, &n, mdp, tc->delayed_refx);
+       d = find_tc_pin(pins, &n, mdp, tc->delayed_datx);
+       changed |= solve_tc_pair(tc, i, r, d);
+      }
+     if (!changed) break;
+    }
+   if (changed)
+    {
+     __pv_ferr(3515, "inconsistent timing pin constraints in %s instance %d",
+      mdp->msym->synam, i);
+     goto done;
+    }
+   for (k = 0; k < n; k++)
+    {
+     pin = &pins[k];
+     a = pin->lag[0]; b = pin->lag[1];
+     if (__sdf_verbose)
+      __cv_msg("  TIMING_PIN %s %s %s fall=%llu rise=%llu\n",
+       mdp->msym->synam, __msg2_blditree(__xs, mdp->moditps[i]), pin->sym->synam,
+       (unsigned long long) a, (unsigned long long) b);
+     if (a == 0 && b == 0) continue;
+     if (pin->table == NULL)
+      {
+       pin->table = (word64 *) __my_malloc(4*mdp->flatinum*sizeof(word64));
+       memset(pin->table, 0, 4*mdp->flatinum*sizeof(word64));
+       pin->driver->g_delrep = DT_IS4V;
+       pin->driver->g_du.dis4v = pin->table;
+      }
+     row = &pin->table[4*i];
+     row[0] = a; row[1] = b; row[2] = row[3] = a < b ? a : b;
+    }
+  }
+done:
+ __my_free(pins, cap*sizeof(*pins));
+}
+
 /*
  * ROUTINES TO PREP ALLOC AND INIT PER INST IDP AREA (NOT JUST FOR VARS NOW) 
  */
@@ -7225,6 +7382,10 @@ static void prep_idp_area(void)
    if (__pv_err_cnt != 0) return;
   }
  
+ for (mdp = __modhdr; mdp != NULL; mdp = mdp->mnxt)
+  prep_delayed_pins(mdp);
+ if (__pv_err_cnt != 0) return;
+
  /* build the compile time net changes and time events */
  if (__compiled_sim) 
   {

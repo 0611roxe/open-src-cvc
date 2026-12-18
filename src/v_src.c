@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 
 /* === INSERT LICENSE ===
 
@@ -520,6 +521,49 @@ extern void __rd_cfg_ver_mod(void)
  * upon return current token must be synced to file level token
  * return F if parse errors, T even if other errors
  */
+/* One internal continuous driver for each distinct optional delayed
+ * net. Build it before freezing the module, so normal expression checks,
+ * connectivity, MIPDs, optimization and both execution engines see it.
+ * Retain the original terminals for the timing checks themselves. */
+static void add_delayed_pins(struct mod_t *mdp)
+{
+ struct tchk_t *tc;
+ struct conta_t *ca, *first;
+ struct expr_t *src, *dst;
+ int j;
+
+ if (mdp->mspfy == NULL) return;
+ first = NULL;
+ for (tc = mdp->mspfy->tchks; tc != NULL; tc = tc->tchknxt)
+  {
+   if (tc->tchktyp != TCHK_SETUPHOLD && tc->tchktyp != TCHK_RECREM) continue;
+   for (j = 0; j < 2; j++)
+    {
+     dst = j ? tc->delayed_datx : tc->delayed_refx;
+     if (dst == NULL) continue;
+     src = j ? tc->chkxp : tc->startxp;
+     if (src == NULL || src->optyp != ID || dst->optyp != ID
+      || src->lu.sy == dst->lu.sy || dst->lu.sy->el.enp->n_isavec
+      || src->lu.sy->el.enp->n_isavec)
+      {
+       __pv_ferr(3515, "timing pins require distinct scalar terminals and delayed nets");
+       continue;
+      }
+     for (ca = first; ca != NULL; ca = ca->pbcau.canxt)
+      if (ca->lhsx->lu.sy == dst->lu.sy) break;
+     if (ca != NULL)
+      {
+       if (ca->rhsx->lu.sy != src->lu.sy)
+        __pv_ferr(3515, "conflicting sources for delayed net %s", dst->lu.sy->synam);
+       continue;
+      }
+     ca = add_conta(__copy_expr(dst), __copy_expr(src),
+      tc->tcsym->syfnam_ind, tc->tcsym->sylin_cnt, NULL);
+     if (first == NULL) first = ca;
+    }
+  }
+}
+
 extern int32 __rd_moddef(struct symtab_t *cfg_sytab, int32 isconfig)
 {
  struct sy_t *syp;
@@ -614,6 +658,7 @@ no_read:
  /* if these return F, know needed to skip to file level mod/prim */
  if (!rd_modhdr(__inst_mod)) goto bad_end;
  if (!rd_modbody()) goto bad_end;
+ add_delayed_pins(__inst_mod);
  /* AIV 11/03/10 - if SV can now have endmodule:name - mod name must match : */
  if (__sv_parse)
   {

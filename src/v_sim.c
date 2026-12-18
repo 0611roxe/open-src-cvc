@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
 /* === INSERT LICENSE ===
@@ -6065,7 +6066,7 @@ extern void __process_npp_timofchg(struct net_t *np, struct net_pin_t *npp)
    newpthp = tchgp->chgu.chgpthp;
    /* special case code if no path edge or cond - also always record ifnone */
    /* because must be simple path */
-   if (newpthp->pth_ifnone || (newpthp->pthedge == NOEDGE))
+   if (newpthp->pthedge == NOEDGE)
     {
      old_eval = __idp[tchgp->oldval_ofs];
      if (new_eval == old_eval) break;
@@ -6357,20 +6358,33 @@ emit_msg:
      if (diff > lim1) goto emit_msg;
      break;
     case TCHK_RECREM:
-     /* this is removal part of recrem */
-     lim2 = __get_del(tcp->tclim2_du, tcp->tc_delrep2);
-     /* 2nd limit is hold part */
-     lim1 = lim2;
+     /* The original order is async release then clock (recovery).
+      * For delta = release - clock test -recovery < delta < removal. */
+     lim1 = __get_del(tcp->tclim_du, tcp->tc_delrep);
+     if (tcp->sdf_neg_limits != NULL)
+      {
+       byte signs = tcp->sdf_neg_limits[get_inum_()];
+       if ((signs & 1) != 0) break;
+       if ((signs & 2) != 0 &&
+        diff <= __get_del(tcp->tclim2_du, tcp->tc_delrep2)) break;
+      }
      if (diff < lim1 && diff != 0ULL) goto emit_msg;
      break;
     case TCHK_RECOVERY:
-     /* SJM 01/16/04 - terminals reversed for rec part of recrem */
      if (tcp->tc_recofrecrem)
       {
-       /* added setup of setup hold needs limit from 1st lim of setuphold */
-       /* because must be able to change both delays during sim */
+       /* The reversed copy is clock then release (removal). */
        tcp2 = (struct tchk_t *) tcp->tclim_du.pdels;
-       lim1 = __get_del(tcp2->tclim_du, tcp2->tc_delrep);
+       lim1 = __get_del(tcp2->tclim2_du, tcp2->tc_delrep2);
+       if (tcp2->sdf_neg_limits != NULL)
+        {
+         byte signs = tcp2->sdf_neg_limits[get_inum_()];
+         if ((signs & 2) != 0) break;
+         if ((signs & 1) != 0 &&
+          diff <= __get_del(tcp2->tclim_du, tcp2->tc_delrep)) break;
+        }
+       if (diff < lim1) goto emit_msg;
+       break;
       }
      else lim1 = __get_del(tcp->tclim_du, tcp->tc_delrep);
 
@@ -6652,8 +6666,8 @@ static char *bld_tchk_srcdump(char *s, struct tchk_t *tcp, word64 *tim1,
  /* indicate whether setup or hold */
  if (tcp->tchktyp == TCHK_SETUPHOLD) __adds("hold(of setuphold)");
  else if (tcp->tc_supofsuphld) __adds("setup(of setuphold)");
- else if (tcp->tchktyp == TCHK_RECREM) __adds("removal(of recrem)");
- else if (tcp->tc_recofrecrem) __adds("recovery(of recrem)");
+ else if (tcp->tchktyp == TCHK_RECREM) __adds("recovery(of recrem)");
+ else if (tcp->tc_recofrecrem) __adds("removal(of recrem)");
  else __adds(__to_tcnam(s1, tcp->tchktyp));
 
  __adds("(");

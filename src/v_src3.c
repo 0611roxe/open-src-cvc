@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
 /* === INSERT LICENSE ===
@@ -2724,8 +2725,13 @@ static int32 rd_setuphold_tchk(void)
    /* SJM 06-18-09 - allowing ",);" empty notifier form now */
    if (__toktyp == RPAR) goto got_rpar;
    /* SJM 05-21-09 for setuphold and recrem ,, possible for others only ,) */
-   if (__toktyp != COMMA) syp = rd_notifier();
-   __get_vtok();
+   /* In the empty notifier form this comma already starts the
+    * timestamp condition. Consume a token only after a named net. */
+   if (__toktyp != COMMA)
+    {
+     syp = rd_notifier();
+     __get_vtok();
+    }
   } 
  /* SJM 06-16-09 - , or ) after notifier read - notifier now optional */
  if (__toktyp == RPAR) goto got_rpar;
@@ -2788,13 +2794,7 @@ static int32 rd_setuphold_tchk(void)
     }
    delayed_ref_vrefx = NULL;
   }
- /* SJM 06-21-09 - need warning if unsupported timing check field */
- if (delayed_ref_vrefx != NULL)
-  {
-   __pv_fwarn(3155,
-    "%s optional delayed reference variable %s unsupported - ignored",
-    __to_tcnam(__xs, ttyp), __msgexpr_tostr(__xs2, delayed_ref_vrefx));
-  }
+
 
  /* now need either , or ) */
  if (__toktyp == RPAR) goto got_rpar;
@@ -2811,13 +2811,7 @@ static int32 rd_setuphold_tchk(void)
     }
    delayed_data_vrefx = NULL;
   }
- /* SJM 06-21-09 - need warning if unsupported timing check field */
- if (delayed_data_vrefx != NULL)
-  {
-   __pv_fwarn(3155,
-    "%s optional delayed data variable %s unsupported - ignored",
-    __to_tcnam(__xs, ttyp), __msgexpr_tostr(__xs2, delayed_data_vrefx));
-  }
+
 
  if (__toktyp != RPAR) goto noparsemi;
 
@@ -3051,8 +3045,13 @@ static int32 rd_recrem_tchk(void)
    __get_vtok();
    if (__toktyp == RPAR) goto got_rpar;
    /* SJM 05-21-09 for setuphold and recrem ,, possible for others only ,) */
-   if (__toktyp != COMMA) syp = rd_notifier();
-   __get_vtok();
+   /* In the empty notifier form this comma already starts the
+    * timestamp condition. Consume a token only after a named net. */
+   if (__toktyp != COMMA)
+    {
+     syp = rd_notifier();
+     __get_vtok();
+    }
   } 
 
  /* SJM 06-16-09 - , or ) after notifier read - notifier now optional */

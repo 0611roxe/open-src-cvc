@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: signed specify limits. */
 
 /* === INSERT LICENSE ===
 
@@ -974,6 +975,45 @@ static void emit_repreptclim_verbmsg(struct tchk_t *tcp, struct gate_t *ogp,
  * times so much copy each time fold and check copy (maybe newly wrong) and
  * use copy for delay expr. but then can change later so need to do again
  */
+extern int32 __alloc_shareable_rlcval(double);
+extern int32 __alloc_shareable_cval(word32, word32, int32);
+
+/* Record the sign of a constant specify limit before normal time
+ * conversion. Never change a shared constant or an ordinary delay. */
+static void signed_tc_constant(struct sy_t *sym, struct paramlst_t *src,
+ struct expr_t *x)
+{
+ int32 mask, width;
+ word32 a;
+ double d;
+ struct tchk_t *tc = sym->el.etcp;
+ if (tc->tchktyp != TCHK_SETUPHOLD && tc->tchktyp != TCHK_RECREM) return;
+ if (src == tc->tclim_du.pdels) mask = 1;
+ else if (src == tc->tclim2_du.pdels) mask = 2;
+ else return;
+ if (x->optyp == REALNUM)
+  {
+   memcpy(&d, &__contab[x->ru.xvi], sizeof(d));
+   if (d >= 0.0) return;
+   x->ru.xvi = __alloc_shareable_rlcval(-d);
+  }
+ else if (x->optyp == NUMBER && x->has_sign && x->szu.xclen <= WBITS)
+  {
+   width = x->szu.xclen;
+   a = __contab[x->ru.xvi];
+   if ((a & ((word32) 1 << (width - 1))) == 0) return;
+   x->has_sign = FALSE;
+   x->ru.xvi = __alloc_shareable_cval((-a) & __masktab[width], 0, width);
+  }
+ else return;
+ if (tc->sdf_neg_limits == NULL)
+  {
+   tc->sdf_neg_limits = (byte *) __my_malloc(__inst_mod->flatinum);
+   memset(tc->sdf_neg_limits, 0, __inst_mod->flatinum);
+  }
+ for (a = 0; a < __inst_mod->flatinum; a++) tc->sdf_neg_limits[a] |= mask;
+}
+
 extern void __prep_delay(struct gate_t *gp, struct paramlst_t *dhdr,
  int32 ispath, int32 is_trireg, char *emsg, int32 mustbeconst, struct sy_t *dsym, 
  int32 is_spec)
@@ -1004,7 +1044,12 @@ extern void __prep_delay(struct gate_t *gp, struct paramlst_t *dhdr,
  __no_informs = sav_noinforms;
  __slin_cnt = sav_lcnt;
  __sfnam_ind = sav_fnind;
- if (__pv_err_cnt == sav_ecnt) prep2_delay(gp, dhdr2, ispath, is_trireg);
+ if (__pv_err_cnt == sav_ecnt)
+  {
+   if (is_spec && dsym->sytyp == SYM_TCHK && dhdr2)
+    signed_tc_constant(dsym, dhdr, dhdr2->plxndp);
+   prep2_delay(gp, dhdr2, ispath, is_trireg);
+  }
  __free_dellst(dhdr2);
 }
 

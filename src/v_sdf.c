@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 /* LOCAL CVC FIX 2026-12-16 - preserve SDF timing-check edges in rd_port_tchk. */
 /* === INSERT LICENSE ===
@@ -3510,7 +3511,7 @@ static int32 rdset_tchk_defs(FILE *f, struct itree_t *itp,
 
     /* know always at least one delay */
     selected = __sdf_delp;
-    if (tcp->tchktyp == TCHK_SETUPHOLD)
+    if (tcp->tchktyp == TCHK_SETUPHOLD || tcp->tchktyp == TCHK_RECREM)
      {
       setuphold_limit(tcp, itp, ctmdp, selected, 1, &magnitude, &value);
       selected = &magnitude;
@@ -3547,7 +3548,7 @@ none_chged:
     sprintf(s1, "(TIMINGCHECK (%s at %s second limit", sdf_tcnam,
      __bld_lineloc(__xs, tcp->tcsym->syfnam_ind, tcp->tcsym->sylin_cnt));
     selected = __sdf_delp2;
-    if (tcp->tchktyp == TCHK_SETUPHOLD)
+    if (tcp->tchktyp == TCHK_SETUPHOLD || tcp->tchktyp == TCHK_RECREM)
      {
       setuphold_limit(tcp, itp, ctmdp, selected, 2, &magnitude, &value);
       selected = &magnitude;
@@ -3685,6 +3686,8 @@ static void set_half_recrem_tchk_defs(struct tclst_t *tclhd,
 {
  struct tclst_t *tclp;
  struct tchk_t *tcp;
+ struct t_vpi_delay magnitude;
+ struct t_vpi_time value;
  struct gate_t ogat, ngat;
  char sdf_tcnam[RECLEN], s1[RECLEN], s2[RECLEN];
 
@@ -3696,6 +3699,8 @@ static void set_half_recrem_tchk_defs(struct tclst_t *tclhd,
  for (tclp = tclhd; tclp != NULL; tclp = tclp->tclnxt)
   {
    tcp = tclp->tcp;
+   setuphold_limit(tcp, itp, ctmdp, __sdf_delp,
+    (sdf_tctyp == TCHK_RECOVERY) ? 1 : 2, &magnitude, &value);
  
    /* know always at least one delay */
    /* match type determines which limit set */  
@@ -3725,13 +3730,13 @@ static void set_half_recrem_tchk_defs(struct tclst_t *tclhd,
    if (itp == NULL)
     {
      /* result starts in ogat and also ends up there */
-     if (!upd_sdf_perinst_del(&ogat, __sdf_delp, ctmdp, FALSE, 4, FALSE, s1))
+     if (!upd_sdf_perinst_del(&ogat, &magnitude, ctmdp, FALSE, 4, FALSE, s1))
       continue;
     }
    else
     {
      /* timing checks can't have logic/bufix toz delays */
-     if (!bld_sdfnewdu(&ngat, &ogat, __sdf_delp, itp, FALSE, FALSE, s1))
+     if (!bld_sdfnewdu(&ngat, &ogat, &magnitude, itp, FALSE, FALSE, s1))
       continue;
      __chg_1inst_del(&ogat, itp, &ngat);
      __free_del(ngat.g_du, ngat.g_delrep, ctmdp->flatinum);
@@ -3839,11 +3844,8 @@ static int32 rdset_2term_1v_tchk(struct tclst_t **tclhd, int32 *match_tctyp,
  /* 01/16/04 SJM - if did not match same , see if can match ver recrem */ 
  if (*tclhd == NULL && (tchktyp == TCHK_RECOVERY || tchktyp == TCHK_REMOVAL))
   {
-   /* try to see if can match recrem */
-   /* Verilog recovery reversed port order compared to SDF */
-   /* AIV 11/11/03 - both Verilog and SDF recrem have data first */
-   /* previous separate removal condition was same */
-   *tclhd = bld_match_tchk(ctmdp, &dattct, &reftct, TCHK_RECREM,
+   /* Both SDF and Verilog list the asynchronous control first. */
+   *tclhd = bld_match_tchk(ctmdp, &reftct, &dattct, TCHK_RECREM,
     sdf_tcnam);
    if (*tclhd != NULL) *match_tctyp = TCHK_RECREM; 
    else
@@ -4001,13 +4003,6 @@ read_cond:
  if (tchktyp == TCHK_SETUPHOLD)
   {
    /* AIV 11/11/03 - setuphold SDF has data terminal first but it */
-   /* much match Verilog where ref terminal is first */
-   /* i.e. the SDF ref terminal is really the 2nd one in SDF file */
-   *tclhd = bld_match_tchk(ctmdp, &dattct, &reftct, tchktyp, sdf_tcnam);
-  }
- else if (tchktyp == TCHK_RECREM)
-  {
-   /* AIV 11/11/03 - recrem SDF has data terminal first but it */
    /* much match Verilog where ref terminal is first */
    /* i.e. the SDF ref terminal is really the 2nd one in SDF file */
    *tclhd = bld_match_tchk(ctmdp, &dattct, &reftct, tchktyp, sdf_tcnam);
