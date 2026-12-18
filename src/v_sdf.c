@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 /* LOCAL CVC FIX 2026-12-16 - preserve SDF timing-check edges in rd_port_tchk. */
 /* === INSERT LICENSE ===
 
@@ -2914,7 +2915,7 @@ static int32 upd_sdf_perinst_del(struct gate_t *ogp, p_vpi_delay delay_p,
      if (__sdf_cntxt_itp != NULL && !itp_under_cntxt(itp)) continue;
 
      /* need error for every, if problem */
-     if (!bld_sdfnewdu(&wgat, ogp, __sdf_delp, itp, is_path, has_toz,
+     if (!bld_sdfnewdu(&wgat, ogp, delay_p, itp, is_path, has_toz,
       sdfmsg)) { has_err = TRUE; continue; }
 
      /* know if is path, never build 4v */
@@ -2941,7 +2942,7 @@ static int32 upd_sdf_perinst_del(struct gate_t *ogp, p_vpi_delay delay_p,
  /* case 2: change to per type delay (no context and not append) */
  /* since not append, just need itp for getting module for scaling */
  itp = ctmdp->moditps[0];
- if (!bld_sdfnewdu(&wgat, ogp, __sdf_delp, itp, is_path, has_toz, sdfmsg))
+ if (!bld_sdfnewdu(&wgat, ogp, delay_p, itp, is_path, has_toz, sdfmsg))
   return(FALSE); 
 
  /* know if is path, never build 4v */
@@ -3368,6 +3369,37 @@ static int32 sdf_bld_expnode(void)
  * ROUTINES TO READ TIMING CHECKS
  */
 
+/* A SETUPHOLD limit can be signed. All other delay conversions keep
+ * their normal handling of negative absolute values. Save the sign on
+ * the matched check and instance, then convert its magnitude to ticks.
+ * The source delay can be shared by multiple matches, so copy it. */
+static void setuphold_limit(struct tchk_t *tcp, struct itree_t *itp,
+ struct mod_t *mdp, p_vpi_delay src, int32 mask, p_vpi_delay dest,
+ struct t_vpi_time *value)
+{
+ int32 i, neg;
+ *dest = *src;
+ *value = src->da[0];
+ dest->da = value;
+ if (value->type != vpiScaledRealTime) return;
+ neg = (value->real < 0.0);
+ if (neg) value->real = -value->real;
+ if (tcp->sdf_neg_limits == NULL)
+  {
+   if (!neg) return;
+   tcp->sdf_neg_limits = (byte *) __my_malloc(mdp->flatinum);
+   memset(tcp->sdf_neg_limits, 0, mdp->flatinum);
+  }
+ for (i = (itp == NULL) ? 0 : itp->itinum; i < mdp->flatinum; i++)
+  {
+   if (itp == NULL && __sdf_cntxt_itp != NULL
+    && !itp_under_cntxt(mdp->moditps[i])) continue;
+   if (neg) tcp->sdf_neg_limits[i] |= mask;
+   else tcp->sdf_neg_limits[i] &= ~mask;
+   if (itp != NULL) break;
+  }
+}
+
 /*
  * read a timing spec form
  * timing checks terminals can not be qualified names
@@ -3381,6 +3413,9 @@ static int32 rdset_tchk_defs(FILE *f, struct itree_t *itp,
  struct tclst_t *tclp;
  struct tchk_t *tcp; 
  struct tclst_t *tclhd;
+ struct t_vpi_delay magnitude;
+ struct t_vpi_time value;
+ p_vpi_delay selected;
  struct gate_t ogat, ngat;
  char sdf_tcnam[RECLEN], s1[RECLEN]; 
 
@@ -3411,6 +3446,8 @@ static int32 rdset_tchk_defs(FILE *f, struct itree_t *itp,
     }
    /* this is SDF side timing check name */
    strcpy(sdf_tcnam, prt_sdftok());
+   /* TIMINGCHECK limits are absolute even after DELAY INCREMENT. */
+   __sdf_delp->append_flag = __sdf_delp2->append_flag = FALSE;
    ndels = 1;
    switch ((byte) tchktyp) {
     case TCHK_SETUP: case TCHK_HOLD: case TCHK_RECOVERY:
@@ -3472,6 +3509,12 @@ static int32 rdset_tchk_defs(FILE *f, struct itree_t *itp,
     tcp = tclp->tcp;
 
     /* know always at least one delay */
+    selected = __sdf_delp;
+    if (tcp->tchktyp == TCHK_SETUPHOLD)
+     {
+      setuphold_limit(tcp, itp, ctmdp, selected, 1, &magnitude, &value);
+      selected = &magnitude;
+     }
     ogat.g_du = tcp->tclim_du;
     ogat.g_delrep = tcp->tc_delrep;
     if (ogat.g_delrep == DT_NONE) __misc_terr(__FILE__, __LINE__);
@@ -3482,13 +3525,13 @@ static int32 rdset_tchk_defs(FILE *f, struct itree_t *itp,
     if (itp == NULL)
      {
       /* result starts in ogat and also ends up there */
-      if (!upd_sdf_perinst_del(&ogat, __sdf_delp, ctmdp, FALSE, 4, FALSE, s1))
+      if (!upd_sdf_perinst_del(&ogat, selected, ctmdp, FALSE, 4, FALSE, s1))
        goto none_chged;
      }
     else
      {
       /* timing checks can't have logic/bufix toz delays */
-      if (!bld_sdfnewdu(&ngat, &ogat, __sdf_delp, itp, FALSE, FALSE, s1))
+      if (!bld_sdfnewdu(&ngat, &ogat, selected, itp, FALSE, FALSE, s1))
        goto none_chged;
       __chg_1inst_del(&ogat, itp, &ngat);
       __free_del(ngat.g_du, ngat.g_delrep, ctmdp->flatinum);
@@ -3503,18 +3546,24 @@ none_chged:
 
     sprintf(s1, "(TIMINGCHECK (%s at %s second limit", sdf_tcnam,
      __bld_lineloc(__xs, tcp->tcsym->syfnam_ind, tcp->tcsym->sylin_cnt));
+    selected = __sdf_delp2;
+    if (tcp->tchktyp == TCHK_SETUPHOLD)
+     {
+      setuphold_limit(tcp, itp, ctmdp, selected, 2, &magnitude, &value);
+      selected = &magnitude;
+     }
     ogat.g_du = tcp->tclim2_du;
     ogat.g_delrep = tcp->tc_delrep2;
     if (ogat.g_delrep == DT_NONE) __misc_terr(__FILE__, __LINE__);
     if (itp == NULL)
      {
-      if (!upd_sdf_perinst_del(&ogat, __sdf_delp2, ctmdp, FALSE, 4, FALSE,
+      if (!upd_sdf_perinst_del(&ogat, selected, ctmdp, FALSE, 4, FALSE,
        s1)) continue;
      }
     else
      {
       /* timing checks can't have logic/bufix toz delays */
-      if (!bld_sdfnewdu(&ngat, &ogat, __sdf_delp2, itp, FALSE, FALSE, s1))
+      if (!bld_sdfnewdu(&ngat, &ogat, selected, itp, FALSE, FALSE, s1))
        continue;
       __chg_1inst_del(&ogat, itp, &ngat);
       __free_del(ngat.g_du, ngat.g_delrep, ctmdp->flatinum);
@@ -3547,6 +3596,9 @@ static void set_half_setuphold_tchk_defs(struct tclst_t *tclhd,
 {
  struct tclst_t *tclp;
  struct tchk_t *tcp;
+ struct t_vpi_delay magnitude;
+ struct t_vpi_time value;
+ p_vpi_delay selected;
  struct gate_t ogat, ngat;
  char sdf_tcnam[RECLEN], s1[RECLEN], s2[RECLEN];
 
@@ -3558,6 +3610,9 @@ static void set_half_setuphold_tchk_defs(struct tclst_t *tclhd,
  for (tclp = tclhd; tclp != NULL; tclp = tclp->tclnxt)
   {
    tcp = tclp->tcp;
+   setuphold_limit(tcp, itp, ctmdp, __sdf_delp,
+    (sdf_tctyp == TCHK_SETUP) ? 1 : 2, &magnitude, &value);
+   selected = &magnitude;
  
    /* know always at least one delay */
    /* match type determines which limit set */  
@@ -3587,13 +3642,13 @@ static void set_half_setuphold_tchk_defs(struct tclst_t *tclhd,
    if (itp == NULL)
     {
      /* result starts in ogat and also ends up there */
-     if (!upd_sdf_perinst_del(&ogat, __sdf_delp, ctmdp, FALSE, 4, FALSE, s1))
+     if (!upd_sdf_perinst_del(&ogat, selected, ctmdp, FALSE, 4, FALSE, s1))
       continue;
     }
    else
     {
      /* timing checks can't have logic/bufix toz delays */
-     if (!bld_sdfnewdu(&ngat, &ogat, __sdf_delp, itp, FALSE, FALSE, s1))
+     if (!bld_sdfnewdu(&ngat, &ogat, selected, itp, FALSE, FALSE, s1))
       continue;
      __chg_1inst_del(&ogat, itp, &ngat);
      __free_del(ngat.g_du, ngat.g_delrep, ctmdp->flatinum);
@@ -7314,7 +7369,7 @@ got_num:
       __pv_ferr(1314, "SDF real number %s illegal", __token);
       d1 = 1.0;
      }
-    __itok_realval = d1;
+    __itok_realval = signv ? -d1 : d1;
     return(REALNUM);
    }
  /* integer number */

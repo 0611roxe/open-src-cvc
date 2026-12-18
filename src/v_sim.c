@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
 /* === INSERT LICENSE ===
 
@@ -6265,6 +6266,14 @@ extern void __process_all_tchk_violations(void)
        /* because must be able to change both delays during sim */
        tcp2 = (struct tchk_t *) tcp->tclim_du.pdels;
        lim1 = __get_del(tcp2->tclim_du, tcp2->tc_delrep);
+       /* Data before clock. Require -setup < -diff < hold. */
+       if (tcp2->sdf_neg_limits != NULL)
+        {
+         byte signs = tcp2->sdf_neg_limits[get_inum_()];
+         if ((signs & 1) != 0) break;
+         if ((signs & 2) != 0
+          && diff <= __get_del(tcp2->tclim2_du, tcp2->tc_delrep2)) break;
+        }
       }
      else lim1 = __get_del(tcp->tclim_du, tcp->tc_delrep);
      /* for setup if simultaneous change no violation */
@@ -6285,6 +6294,19 @@ emit_msg:
       }
      break;
     case TCHK_SETUPHOLD:
+     /* Data at or after clock. Require -setup < diff < hold.
+      * A simultaneous pair with zero setup is checked by hold. */
+     if (tcp->sdf_neg_limits != NULL)
+      {
+       byte signs = tcp->sdf_neg_limits[get_inum_()];
+       word64 offset;
+       if ((signs & 2) != 0) break;
+       if ((signs & 1) != 0)
+        {
+         offset = __get_del(tcp->tclim_du, tcp->tc_delrep);
+         if (offset != 0 && diff <= offset) break;
+        }
+      }
      /* this is hold part of setup hold */
      lim2 = __get_del(tcp->tclim2_du, tcp->tc_delrep2);
      /* 2nd limit is hold part */

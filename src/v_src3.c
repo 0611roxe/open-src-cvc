@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
 /* === INSERT LICENSE ===
 
@@ -2635,6 +2636,7 @@ extern void __init_tchk(struct tchk_t *tcp, word32 ttyp)
  tcp->tc_delrep = DT_CMPLST; 
  tcp->tc_delrep2 = DT_CMPLST; 
  tcp->tc_gone = FALSE;
+ tcp->sdf_neg_limits = NULL;
  tcp->tc_supofsuphld = FALSE;
  tcp->tc_recofrecrem = FALSE;
  tcp->tc_haslim2 = FALSE;

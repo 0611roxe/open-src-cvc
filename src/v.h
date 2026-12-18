@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
 /* === INSERT LICENSE ===
 
@@ -3755,6 +3756,8 @@ struct spcpth_t {
 
 /* timing check system task master record */
 struct tchk_t {
+ /* Per-instance flags. Magnitudes stay in the normal packed delay tables. */
+ byte *sdf_neg_limits;  /* bit 0 setup, bit 1 hold */
  unsigned tchktyp : 8;        /* timing check type */
  unsigned tc_delrep : 5;      /* limit delay type (will be same for both) */
  unsigned tc_delrep2 : 5;     /* type of 2nd limit if present */ 
