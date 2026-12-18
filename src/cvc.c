@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: opt-in balancing of signed absolute propagation delays. */
 
 /* === INSERT LICENSE ===
 
@@ -451,6 +452,7 @@ int32 __fst_next_idcode; /* count the number of nets dumping */
 
 /* command option booleans */
 int32 __lib_verbose;   /* T => emit src.file/lib source messages */
+int32 __sdf_balance;
 int32 __sdf_verbose;   /* T => emit msgs for SDF annotated delays */
 int32 __tgl_verbose;   /* T => emit tgldat non match warning msgs */
 int32 __ignore_sdf_iopath_edges; /* T => ignore io path edges to match MS */
@@ -2576,6 +2578,7 @@ static void init_glbs(void)
  __sdflst = NULL;
  __sdf_s = NULL;
  __sdf_mdp = NULL;
+ __sdf_balance = FALSE;
  __sdf_verbose = FALSE; 
  __ignore_sdf_iopath_edges = FALSE;
  __sdf_opt_log_fnam = NULL;
@@ -3633,6 +3636,7 @@ static void init_ds(void)
 //SJM 11-07-12 - when fixed remove this or move to only debug release
 #define CO_NCHG_TRACE 158
 #define CO_USEDIR 160
+#define CO_SDFBALANCE 161
 
 /* command line option table */
 /* this does not need to be alphabetical */
@@ -3684,6 +3688,7 @@ static struct namlst_t cmdopts[] = {
  { CO_PRTALLSTATS, "+printallstats" },
  { CO_SDFANNOTATE, "+sdfannotate" },  
  { CO_SDFANNOTATE, "+sdf_annotate" },  
+ { CO_SDFBALANCE, "+sdfbalance" },
  { CO_SDFVERB, "+sdfverbose" },
  { CO_SDFVERB, "+sdf_verbose" },
  { CO_IGNORE_SDF_IOPATH_EDGES, "+ignore_sdf_iopath_edges"},
@@ -5127,6 +5132,9 @@ bad_maxerrs:
     case CO_UC:
      __gfwarn(507, olp->optfnam_ind, olp->optlin_cnt,
       "  -u option unsupported - input is case sensitive");
+     break;
+    case CO_SDFBALANCE:
+     __sdf_balance = TRUE;
      break;
     case CO_SDFVERB:
      __sdf_verbose = TRUE;

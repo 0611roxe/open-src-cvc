@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: opt-in balancing of signed absolute propagation delays. */
 /* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 /* LOCAL CVC FIX 2026-12-16 - preserve SDF timing-check edges in rd_port_tchk. */
@@ -187,6 +188,7 @@ OF SUCH DAMAGE.
 
 /* this shares some vpi_ delay code */
 #include "vpi_user.h"
+#include <math.h>
 #include "cv_vpi_user.h"
 
 /* some max number of delay components */
@@ -470,6 +472,8 @@ extern FILE *__tilde_fopen(char *, char *);
 extern void __my_fclose(FILE *);
 extern void __my_free(void *, size_t);
 extern char *__my_malloc(size_t);
+extern int32 __sdf_balance;
+static void finish_balance(void);
 extern char *__msg2_blditree(char *, struct itree_t *);
 extern char *__msg2_ndx_blditree(char *, int32);
 extern char *__pv_stralloc(char *);
@@ -766,7 +770,7 @@ annot_fail:
  if (__pv_err_cnt > __sdf_sav_enum)
   {
    sdfenum = __pv_err_cnt - __sdf_sav_enum;
-   __pv_err_cnt = __sdf_sav_enum;
+   if (!__sdf_balance) __pv_err_cnt = __sdf_sav_enum;
 
    __cv_msg(
     "  **%d SDF Errors** during +sdf_annotate of \"%s\" context scope %s.\n",
@@ -1002,7 +1006,7 @@ static void do_systsk_sdf_annotate(char *sdf_fnam, struct itree_t *itp,
  if (__pv_err_cnt > __sdf_sav_enum)
   {
    sdfenum = __pv_err_cnt - __sdf_sav_enum;
-   __pv_err_cnt = __sdf_sav_enum;
+   if (!__sdf_balance) __pv_err_cnt = __sdf_sav_enum;
    __cv_msg(
     "  **%d SDF errors during $sdf_annotate of \"%s\" context scope %s\n",
     sdfenum, sdf_fnam, s1);
@@ -1080,6 +1084,7 @@ static void do_sdf_annotate(char *sdf_fnam, int32 fnind, int32 slcnt)
 
  /* read the file and build internal sdf d.s. */
  rd_sdf_file(__sdf_s);
+ if (__sdf_balance) finish_balance();
  __my_fclose(__sdf_s);
  __lin_cnt = sav_lin_cnt;
  __cur_fnam = sav_fnam;
@@ -2700,6 +2705,199 @@ static void formend_err(char *formnam)
  * know (IOPATH read and reads ending )
  * qualified name illegal here
  */
+/* +sdfbalance is for one fully specified, static, scalar ABSOLUTE
+ * delay graph. Keep resolved paths from the normal parser. Work in
+ * design ticks, after corner selection and rounding. Never schedule an
+ * event in the past. No changes to the file or timing-check limits. */
+struct bal_arc {
+ struct bal_arc *next;
+ struct itree_t *scope, *src, *dst;
+ struct pthlst_t *paths; /* NULL for INTERCONNECT */
+ int32 line, count, empty[2];
+ char *a, *b, *qa, *qb;
+ sword64 raw[2], delay[2];
+ double scale;
+};
+static struct bal_arc *bal_head, *bal_tail;
+static int32 bal_installing;
+
+static char *bal_copy(char *s)
+{
+ return strcpy(__my_malloc(strlen(s)+1), s);
+}
+
+static void stage_arc(struct itree_t *scope, struct itree_t *src,
+ struct itree_t *dst, char *a, char *b, char *qa, char *qb,
+ struct pthlst_t *paths, int32 ranged)
+{
+ int32 j, count = __sdf_delp->no_of_delays;
+ struct bal_arc *e;
+ word64 ticks;
+ double scale, v;
+ if (!scope || ranged || __sdf_delp->append_flag || count < 1 || count > 2)
+  goto unsupported;
+ scale = 1.0;
+ if (__sdf_nd_tscale)
+  scale = __sdf_ts_units < 0 ? 1.0/__dbl_toticks_tab[-__sdf_ts_units]
+    : __dbl_toticks_tab[__sdf_ts_units];
+ e = (struct bal_arc *) __my_malloc(sizeof(*e));
+ memset(e, 0, sizeof(*e));
+ for (j = 0; j < count; j++)
+  {
+   if (__sdf_delp->da[j].type == vpiSuppressTime)
+    { e->empty[j] = TRUE; continue; }
+   v = __sdf_delp->da[j].real * scale;
+   if (__sdf_delp->da[j].type != vpiScaledRealTime || !(fabs(v) < 1.0e15)
+    || !__real_to_v64tim(&ticks, fabs(v)))
+    { __my_free(e, sizeof(*e)); goto unsupported; }
+   e->raw[j] = e->delay[j] = v < 0.0 ? -(sword64) ticks : (sword64) ticks;
+  }
+ if (count == 1) e->raw[1] = e->delay[1] = e->raw[0];
+ e->scale = scale;
+ e->line = __lin_cnt;
+ e->count = count;
+ e->scope = scope; e->src = src; e->dst = dst;
+ e->paths = paths;
+ e->a = bal_copy(a); e->b = bal_copy(b);
+ if (!paths) { e->qa = bal_copy(qa); e->qb = bal_copy(qb); }
+ if (bal_tail) bal_tail->next = e;
+ else bal_head = e;
+ bal_tail = e;
+ return;
+unsupported:
+ if (paths) free_pthlst(paths);
+ __pv_ferr(3517, "+sdfbalance requires explicit scalar ABSOLUTE arcs with one or two numeric delays");
+}
+
+/* Shift an output earlier on one polarity. Compensate every sibling
+ * sink, including positive branches, by exactly the same amount. */
+static int32 advance_source(struct bal_arc *e, int32 j)
+{
+ struct bal_arc *p;
+ sword64 offset = -e->delay[j];
+ int32 paths = 0;
+ for (p = bal_head; p; p = p->next)
+  {
+   if (p->paths)
+    {
+     if (p->dst != e->src || strcmp(p->b,e->a)) continue;
+     paths++;
+     p->delay[j] -= offset;
+    }
+   else if (p->src == e->src && !strcmp(p->a,e->a)) p->delay[j] += offset;
+  }
+ return paths > 0;
+}
+
+/* For a negative IOPATH, move its input earlier and compensate all
+ * paths sourced by that input. Use a common offset for both polarities
+ * so even an inverting or conditionally inverting arc keeps its sum.
+ * A sequential input must not be moved across timing checks. */
+static int32 advance_input(struct bal_arc *e)
+{
+ struct bal_arc *p;
+ sword64 offset;
+ int32 drivers = 0;
+ struct mod_t *m = e->scope->itip->imsym->el.emdp;
+ if (m->mspfy && m->mspfy->tchks) return FALSE;
+ offset = -(e->delay[0] < e->delay[1] ? e->delay[0] : e->delay[1]);
+ for (p = bal_head; p; p = p->next)
+  {
+   if (p->paths)
+    {
+     if (p->src != e->src || strcmp(p->a,e->a)) continue;
+     p->delay[0] += offset; p->delay[1] += offset;
+    }
+   else if (p->dst == e->src && !strcmp(p->b,e->a))
+    {
+     drivers++;
+     p->delay[0] -= offset; p->delay[1] -= offset;
+    }
+  }
+ return drivers == 1;
+}
+
+static void finish_balance(void)
+{
+ struct bal_arc *e, *next;
+ struct pthlst_t *p;
+ int32 j, ok = TRUE, count, changed = 0;
+ /* Only borrow from the immediate neighbor. Reject negative residuals
+  * instead of clamping or propagating debt through arbitrary logic. */
+ for (e = bal_head; e; e = e->next)
+  {
+   if (e->paths) continue;
+   for (j = 0; j < 2; j++)
+    if (e->delay[j] < 0 && !advance_source(e,j))
+     {
+      __lin_cnt = e->line;
+      __pv_ferr(3518, "+sdfbalance has no upstream IOPATH for %s",e->qa);
+      ok = FALSE;
+     }
+  }
+ for (e = bal_head; e; e = e->next)
+  {
+   if (!e->paths || (e->delay[0] >= 0 && e->delay[1] >= 0)) continue;
+   if ((e->raw[0] >= 0 && e->raw[1] >= 0) || !advance_input(e))
+    {
+     __lin_cnt = e->line;
+     __pv_ferr(3519, "+sdfbalance cannot advance input %s on path to %s",e->a,e->b);
+     ok = FALSE;
+    }
+  }
+ for (e = bal_head; e; e = e->next)
+  if (e->delay[0] < 0 || e->delay[1] < 0
+   || (e->empty[0] && e->delay[0]) || (e->empty[1] && e->delay[1]))
+   {
+    __lin_cnt = e->line;
+    __pv_ferr(3520, "+sdfbalance insufficient neighboring delay on %s to %s",e->a,e->b);
+    ok = FALSE;
+   }
+ if (__pv_err_cnt > __sdf_sav_enum) ok = FALSE;
+ bal_installing = TRUE;
+ for (e = bal_head; e; e = next)
+  {
+   next = e->next;
+   if (ok)
+    {
+     __lin_cnt = e->line;
+     count = e->count;
+     if (e->raw[0] != e->delay[0] || e->raw[1] != e->delay[1])
+      {
+       changed++;
+       if (__sdf_verbose)
+        __cv_msg("  SDF_BALANCE line=%d %s from=%lld,%lld to=%lld,%lld\n",
+         e->line, e->paths ? "IOPATH" : "INTERCONNECT",
+         (long long) e->raw[0],(long long) e->raw[1],
+         (long long) e->delay[0],(long long) e->delay[1]);
+       if (e->delay[0] != e->delay[1]) count = 2;
+      }
+     __sdf_delp->no_of_delays = count;
+     __sdf_delp->append_flag = FALSE;
+     for (j = 0; j < count; j++)
+      {
+       __sdf_delp->da[j].type = e->empty[j] ? vpiSuppressTime : vpiScaledRealTime;
+       __sdf_delp->da[j].real = (double) e->delay[j]/e->scale;
+      }
+     if (e->paths)
+      for (p = e->paths; p; p = p->pthlnxt)
+       set_1pthdel(p,e->scope,e->scope->itip->imsym->el.emdp);
+     else chkset_interconn_dels(e->scope,e->qa,-1,-1,e->qb,-1,-1);
+    }
+   if (e->paths) free_pthlst(e->paths);
+   else
+    {
+     __my_free(e->qa,strlen(e->qa)+1);
+     __my_free(e->qb,strlen(e->qb)+1);
+    }
+   __my_free(e->a,strlen(e->a)+1); __my_free(e->b,strlen(e->b)+1);
+   __my_free(e,sizeof(*e));
+  }
+ bal_head = bal_tail = NULL;
+ bal_installing = FALSE;
+ if (changed) __cv_msg("  +sdfbalance redistributed %d propagation arcs (design ticks)\n",changed);
+}
+
 static int32 rd_iopath(FILE *f, struct itree_t *itp, struct mod_t *ctmdp,
  struct expr_t *cndx, int32 is_condelse, char *formnam)
 {
@@ -2761,6 +2959,12 @@ static int32 rd_iopath(FILE *f, struct itree_t *itp, struct mod_t *ctmdp,
  if ((plhd = bld_match_spcpth(ctmdp, portsrc, si1, si2, eval, portdst,
   di1, di2, cndx, is_condelse)) == NULL) goto done;
 
+ if (__sdf_balance)
+  {
+   stage_arc(itp,itp,itp,portsrc,portdst,NULL,NULL,plhd,si1 != -1 || di1 != -1);
+   __lin_cnt = sav_lcnt;
+   return TRUE;
+  }
  for (plp = plhd; plp != NULL; plp = plp->pthlnxt)
   set_1pthdel(plp, itp, ctmdp);
 
@@ -5109,6 +5313,12 @@ static int32 rdset_interconn_dels(FILE *f, struct itree_t *itp,
  if (strcmp(formnam, "INCREMENT") == 0) __sdf_delp->append_flag = TRUE;
  else __sdf_delp->append_flag = FALSE;
 
+ if (!itp && __sdf_balance)
+  {
+   __pv_ferr(3517, "+sdfbalance requires explicit INTERCONNECT scope");
+   __lin_cnt = sav_lcnt;
+   return TRUE;
+  }
  if (itp == NULL)
   {
    for (none_set = TRUE, ii = 0; ii < ctmdp->flatinum; ii++)
@@ -5159,6 +5369,11 @@ static void chkset_interconn_dels(struct itree_t *itp, char *portsrc,
  if (!xtrct_portdev(&ditp2, dport, portdst, itp, "INTERCONNECT", "PORT"))
   return;
 
+ if (__sdf_balance && !bal_installing)
+  {
+   stage_arc(itp,sitp2,ditp2,sport,dport,portsrc,portdst,NULL,si1 != -1 || di1 != -1);
+   return;
+  }
  /* next access and check the source port */
  smdp = sitp2->itip->imsym->el.emdp;
  if ((smpp = get_outport_fr_nam(smdp, sport)) == NULL &&
