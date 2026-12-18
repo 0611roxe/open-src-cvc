@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 /* LOCAL CVC FIX 2026-12-17: native timing pins. */
 
@@ -7323,6 +7324,37 @@ static void prep_delayed_pins(struct mod_t *mdp)
       mdp->msym->synam, i);
      goto done;
     }
+   /* Express checks with optional conditions in the delayed time
+    * frame. Leave the signed SDF limits untouched for readback. */
+   for (tc = mdp->mspfy->tchks; tc; tc = tc->tchknxt)
+    {
+     sword64 first, second, shift;
+     int32 signs;
+     if (tc->tc_gone || !(tc->stamptim_condx || tc->chktim_condx)) continue;
+     r = find_tc_pin(pins,&n,mdp,tc->delayed_refx);
+     d = find_tc_pin(pins,&n,mdp,tc->delayed_datx);
+     if (!r || !d) goto done;
+     if ((tc->startedge == NOEDGE && r->lag[0] != r->lag[1]) ||
+         (tc->chkedge == NOEDGE && d->lag[0] != d->lag[1]))
+      {
+       __pv_ferr(3522,"asymmetric conditional timing pins require explicit edges");
+       goto done;
+      }
+     shift = (sword64) r->lag[tc->startedge == E_POSEDGE]
+           - (sword64) d->lag[tc->chkedge == E_POSEDGE];
+     if (tc->tchktyp == TCHK_RECREM) shift = -shift;
+     signs = tc->sdf_neg_limits ? tc->sdf_neg_limits[i] : 0;
+     first = __get_del_inum(tc->tclim_du,tc->tc_delrep,i);
+     second = __get_del_inum(tc->tclim2_du,tc->tc_delrep2,i);
+     first = ((signs & 1) ? -first : first) + shift;
+     second = ((signs & 2) ? -second : second) - shift;
+     if (first < 0 || second < 0)
+      { __pv_ferr(3523,"negative adjusted conditional timing window"); goto done; }
+     if (!tc->cond_limits)
+      tc->cond_limits = (word64 *) __my_malloc(2*mdp->flatinum*sizeof(word64));
+     tc->cond_limits[2*i] = first;
+     tc->cond_limits[2*i+1] = second;
+    }
    for (k = 0; k < n; k++)
     {
      pin = &pins[k];
@@ -7365,6 +7397,21 @@ done:
 /* A negative limit moves one boundary past the sampling edge. A newer
  * start event can therefore be too recent while an older one still hits.
  * Only enable history on the active half of that check. */
+/* Preserve each terminal's &&& predicate. The timestamp condition
+ * always gates the first event of a half, the check condition the second. */
+static struct expr_t *tc_and(struct expr_t *x, struct expr_t *cond)
+{
+ struct expr_t *y;
+ if (!cond) return x;
+ if (!x) return __copy_expr(cond);
+ y = __alloc_newxnd();
+ y->optyp = BOOLAND;
+ y->szu.xclen = 1;
+ y->lu.x = x;
+ y->ru.x = __copy_expr(cond);
+ return y;
+}
+
 static void prep_tc_windows(struct mod_t *mdp)
 {
  struct net_pin_t *npp;
@@ -7375,6 +7422,16 @@ static void prep_tc_windows(struct mod_t *mdp)
  word64 a, b;
 
  if (mdp->mspfy == NULL) return;
+ for (tc = mdp->mspfy->tchks; tc; tc = tc->tchknxt)
+  {
+   struct tchk_t *base;
+   if (tc->tc_gone) continue;
+   base = (tc->tc_supofsuphld || tc->tc_recofrecrem)
+    ? (struct tchk_t *)tc->tclim_du.pdels : tc;
+   if (!base->cond_limits) continue;
+   tc->startcondx = tc_and(tc->startcondx,base->stamptim_condx);
+   tc->chkcondx = tc_and(tc->chkcondx,base->chktim_condx);
+  }
  for (ni = 0; ni < mdp->mnnum; ni++)
   for (npp = mdp->mnets[ni].nlds; npp != NULL; npp = npp->npnxt)
    {
@@ -7393,6 +7450,11 @@ static void prep_tc_windows(struct mod_t *mdp)
       if (tc->sdf_neg_limits[i] != (first ? 2 : 1)) continue;
       a = __get_del_inum(tc->tclim_du, tc->tc_delrep, i);
       b = __get_del_inum(tc->tclim2_du, tc->tc_delrep2, i);
+      if (tc->cond_limits)
+       {
+        a = tc->cond_limits[2*i];
+        b = tc->cond_limits[2*i+1];
+       }
       if ((first ? a <= b : b <= a)) continue;
       if (!chg->recent)
        {

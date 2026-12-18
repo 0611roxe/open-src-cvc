@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 /* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
@@ -662,7 +663,8 @@ static void do_sim(void)
      if (__pending_enter_iact) __do_interactive_loop();
     }
 
-   /* done with normal events, free and remove from time wheel */
+   /* A notifier can create new #0, net-change and NBA work. */
+drain_notifiers:
    process_pnd0s();
 
    /* AIV 07/05/05 - added processing of separate after all pnd0's non */
@@ -694,7 +696,12 @@ static void do_sim(void)
    if (__slotend_action != 0)
     {
      if ((__slotend_action & SE_TCHK_VIOLATION) != 0)
-      __process_all_tchk_violations();
+      {
+       __processing_pnd0s = TRUE;
+       __process_all_tchk_violations();
+       __processing_pnd0s = FALSE;
+       if (__p0_te_hdrp || __nchg_futhdr || __nb_te_hdrp) goto drain_notifiers;
+      }
      if ((__slotend_action & SE_DUMPVARS) != 0) __exec_slotend_dv();
      /* SJM 09-26-08 se dumports means some file has dumpports - chks all */
      if ((__slotend_action & SE_DUMPPORTS) != 0) __exec_slotend_dp();
@@ -6280,6 +6287,7 @@ extern void __process_all_tchk_violations(void)
  char s1[RECLEN], s2[RECLEN];
  struct itree_t *itp;
 
+ __slotend_action &= ~SE_TCHK_VIOLATION;
  for (tcpendp = __tcpendlst_hdr; tcpendp != NULL; tcpendp = tcpendp->tc_plnxt)
   {
    __idp = tcpendp->tc_idp;
@@ -6306,6 +6314,20 @@ extern void __process_all_tchk_violations(void)
     }
    /* notice no edge globals set but error before here if not simple delay */
    lim2 = 0ULL;
+   tcp2 = (tcp->tc_supofsuphld || tcp->tc_recofrecrem)
+    ? (struct tchk_t *)tcp->tclim_du.pdels : tcp;
+   if (tcp2->cond_limits)
+    {
+     int32 first = tcp->tc_supofsuphld || tcp->tchktyp == TCHK_RECREM;
+     int32 inum = get_inum_();
+     lim1 = tcp2->cond_limits[2*inum + (first ? 0 : 1)];
+     /* A displaced boundary itself is excluded, including a tie
+      * caused by the delayed reference catching up with the data. */
+     if (!diff && (first || (!tcp2->cond_limits[2*inum] &&
+       tcp2->sdf_neg_limits && (tcp2->sdf_neg_limits[inum] & 1)))) continue;
+     if (diff < lim1) goto emit_msg;
+     continue;
+    }
    switch ((byte) tcp->tchktyp) {
     case TCHK_SETUP:
      if (tcp->tc_supofsuphld)

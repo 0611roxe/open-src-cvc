@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: paired checks and tristate paths. */
 
 /* === INSERT LICENSE ===
@@ -8583,6 +8584,8 @@ static int32 chk_1tchk(struct tchk_t *tcp)
    if (tcp->startcondx != NULL) chk_tccond(tcp->startcondx, "first", s1);
    chk_spterm(tcp->chkxp, "second event", s1, NON_IO);
    if (tcp->chkcondx != NULL) chk_tccond(tcp->chkcondx, "second", s1);
+   if (tcp->stamptim_condx) __chk_rhsexpr(tcp->stamptim_condx, 1);
+   if (tcp->chktim_condx) __chk_rhsexpr(tcp->chktim_condx, 1);
    chk_notifier(tcp, s1);
 
    /* this will find errors and if errors convert to 0 */

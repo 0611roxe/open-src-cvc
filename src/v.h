@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
@@ -3767,6 +3768,7 @@ struct spcpth_t {
 /* timing check system task master record */
 struct tchk_t {
  /* Per-instance flags. Magnitudes stay in the normal packed delay tables. */
+ word64 *cond_limits; /* adjusted first and second limit by instance */
  byte *sdf_neg_limits;  /* bit 0 setup, bit 1 hold */
  unsigned tchktyp : 8;        /* timing check type */
  unsigned tc_delrep : 5;      /* limit delay type (will be same for both) */

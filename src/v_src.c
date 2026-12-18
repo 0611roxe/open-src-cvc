@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 
 /* === INSERT LICENSE ===
@@ -525,14 +526,57 @@ extern void __rd_cfg_ver_mod(void)
  * net. Build it before freezing the module, so normal expression checks,
  * connectivity, MIPDs, optimization and both execution engines see it.
  * Retain the original terminals for the timing checks themselves. */
+/* Conditions must observe delayed events even when the optional net
+ * name is omitted. Reuse an explicit pin on the same source if present. */
+static struct expr_t *cond_pin(struct mod_t *m, struct expr_t *src, int32 *seq)
+{
+ struct tchk_t *p;
+ struct expr_t *x;
+ struct net_t *np;
+ struct sy_t *sy;
+ char name[80];
+ if (!src || src->optyp != ID)
+  { __pv_ferr(3521,"conditional timing terminals must be scalar"); return NULL; }
+ for (p = m->mspfy->tchks; p; p = p->tchknxt)
+  {
+   if (p->delayed_refx && p->startxp->optyp == ID && p->startxp->lu.sy == src->lu.sy)
+    return __copy_expr(p->delayed_refx);
+   if (p->delayed_datx && p->chkxp->optyp == ID && p->chkxp->lu.sy == src->lu.sy)
+    return __copy_expr(p->delayed_datx);
+  }
+ do
+  {
+   sprintf(name,"__cvc_tc_pin$$%d",(*seq)++);
+   sy = __decl_sym(name,m->msymtab);
+  }
+ while (!__sym_is_new);
+ np = __add_net(sy,m->msymtab);
+ sy->sydecl = TRUE;
+ sy->syfnam_ind = __cur_fnam_ind;
+ sy->sylin_cnt = __lin_cnt;
+ np->ntyp = N_WIRE;
+ np->nu.ct->n_wirtypknown = TRUE;
+ x = __alloc_newxnd();
+ x->optyp = ID;
+ x->lu.sy = sy;
+ return x;
+}
+
 static void add_delayed_pins(struct mod_t *mdp)
 {
  struct tchk_t *tc;
  struct conta_t *ca, *first;
  struct expr_t *src, *dst;
  int j;
+ int32 seq = 0;
 
  if (mdp->mspfy == NULL) return;
+ for (tc = mdp->mspfy->tchks; tc; tc = tc->tchknxt)
+  {
+   if (!(tc->stamptim_condx || tc->chktim_condx)) continue;
+   if (!tc->delayed_refx) tc->delayed_refx = cond_pin(mdp,tc->startxp,&seq);
+   if (!tc->delayed_datx) tc->delayed_datx = cond_pin(mdp,tc->chkxp,&seq);
+  }
  first = NULL;
  for (tc = mdp->mspfy->tchks; tc != NULL; tc = tc->tchknxt)
   {

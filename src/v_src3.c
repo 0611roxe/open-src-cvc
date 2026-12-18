@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
@@ -2637,6 +2638,7 @@ extern void __init_tchk(struct tchk_t *tcp, word32 ttyp)
  tcp->tc_delrep = DT_CMPLST; 
  tcp->tc_delrep2 = DT_CMPLST; 
  tcp->tc_gone = FALSE;
+ tcp->cond_limits = NULL;
  tcp->sdf_neg_limits = NULL;
  tcp->tc_supofsuphld = FALSE;
  tcp->tc_recofrecrem = FALSE;
@@ -2748,13 +2750,6 @@ static int32 rd_setuphold_tchk(void)
     }
    stamptim_condx = NULL;
   }
- /* SJM 06-21-09 - need warning if unsupported timing check field */
- if (stamptim_condx != NULL)
-  {
-   __pv_fwarn(3153,
-    "%s optional time stamp condition expression %s unsupported - ignored",
-    __to_tcnam(__xs, ttyp), __msgexpr_tostr(__xs2, stamptim_condx));
-  }
 
  /* now need either , or ) */
  if (__toktyp == RPAR) goto got_rpar;
@@ -2770,13 +2765,6 @@ static int32 rd_setuphold_tchk(void)
      return(FALSE);
     }
    chktim_condx = NULL;
-  }
- /* SJM 06-21-09 - need warning if unsupported timing check field */
- if (chktim_condx != NULL)
-  {
-   __pv_fwarn(3154,
-    "%s optional time check condition expression %s unsupported - ignored",
-    __to_tcnam(__xs, ttyp), __msgexpr_tostr(__xs2, chktim_condx));
   }
 
  /* now need either , or ) */
@@ -2866,7 +2854,7 @@ static int32 rd_optional_tc_cond(struct expr_t **timcondx, int32 ttyp)
 
  /* AIV 10/11/10 - this was wrong need to look for D_delayed as module */
  /* level defined wire - not local to specify block */
- /* these are currently ignored - but gets undefined net error */
+ /* Resolve the optional conditions in the enclosing module. */
  /* $setuphold(CP, D, SETUP_D_CP_R, HOLD_D_CP_R,,,,CP_delayed,D_delayed); */
  sav_loc_spsytp = __venviron[0];
  __venviron[0] = __sav_spsytp;

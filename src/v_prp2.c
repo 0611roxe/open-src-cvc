@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: sample paired timing conditions on delayed events. */
 /* LOCAL CVC FIX 2026-12-17: initialize history for period and path placeholders. */
 
 /* === INSERT LICENSE ===
@@ -9294,6 +9295,17 @@ static void prep_tchks(void)
        else tcp->chkedge = tcp->startedge;
       }
      else __xtract_wirng(tcp->chkxp, &chknp, &chki1, &chki2);
+     /* Keep the original terminal expressions for SDF matching. Only
+      * subscribe the conditional event filters to the delayed wires. */
+     {
+      int32 rev = tcp->tc_supofsuphld || tcp->tc_recofrecrem;
+      struct tchk_t *base = rev ? (struct tchk_t *)tcp->tclim_du.pdels : tcp;
+      if (base->stamptim_condx || base->chktim_condx)
+       {
+        startnp = (rev ? base->delayed_datx : base->delayed_refx)->lu.sy->el.enp;
+        chknp = (rev ? base->delayed_refx : base->delayed_datx)->lu.sy->el.enp;
+       }
+     }
 
      switch ((byte) tcp->tchktyp) {
       /* SJM 01/16/04 - added $removal - reversed terms of $recovery */

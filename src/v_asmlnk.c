@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: drain notifier events before advancing simulation time. */
 
 /* === INSERT LICENSE ===
 
@@ -8050,8 +8051,16 @@ static void emit_slotend_action(FILE *fp)
  action = __cvc_slotend_action;
  if ((action & SE_TCHK_VIOLATION) != 0) 
   {
-   action_types[num_options] = SE_TCHK_VIOLATION;
-   num_options++;
+   /* The notifier can awaken procedural controls and UDP loads. The
+    * current event is a spent sentinel. Re-enter the regular event
+    * dispatcher before readonly callbacks and the next time slot. */
+   emit_one_insn(fp, "\ttestl $%d, __slotend_action\n", SE_TCHK_VIOLATION);
+   emit_one_insn(fp, "\tje .Lafter_timing_checks\n");
+   emit_one_insn(fp, "\t%s $0, __cur_tevp%s\n", MOVA_STR, GBL_OFS_STR);
+   emit_one_insn(fp, "\tcall __process_all_tchk_violations\n");
+   emit_one_insn(fp, "\tjmp FREE_EVENT_EV\n");
+   emit_one_insn(fp, ".Lafter_timing_checks:\n");
+   action &= ~SE_TCHK_VIOLATION;
   }
  if ((action & SE_DUMPVARS) != 0) 
   {
@@ -8102,7 +8111,7 @@ static void emit_slotend_action(FILE *fp)
   }
  
  /* DBG remove -- */ 
- if (num_options == 0)  __misc_terr(__FILE__, __LINE__);
+ if (num_options == 0) return;
  /* ----- */ 
 
 
