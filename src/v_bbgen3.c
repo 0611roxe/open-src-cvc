@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 
 /* === INSERT LICENSE ===
 
@@ -6374,6 +6375,14 @@ extern int32 __gen_del_tn(int32 del_id, void *deladr)
  tnp->tn_typ = TN_ADR;
  tnp->tnsyrecp->tfm_syp = (struct sy_t *) deladr;
  return(tni);
+}
+
+extern void __emit_keep_tc_stamp(int32 npp_ti)
+{
+ int32 a0_ti;
+ a0_ti = prep_push_word_arg(npp_ti);
+ emit_call_asl_proc(ASL_KEEP_TC_STAMP, 1, a0_ti);
+ chk_callasl_arg_num(1);
 }
 
 extern void __emit_timing_check_record(int32 tchg_adr_ti)

@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 
 /* === INSERT LICENSE ===
 
@@ -1325,6 +1326,7 @@ extern int32 __passed_regs_order[6];
 #endif
 
 #define ASL_MISC_TERR 472
+#define ASL_KEEP_TC_STAMP 473
 
 /* AIV - new wrapper calls for tev_t events */
 #define WRAPPER_NONE 0

@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: initialize history for period and path placeholders. */
 
 /* === INSERT LICENSE ===
 
@@ -9412,6 +9413,7 @@ static struct tchg_t *bld_start_tchk_npp(struct tchk_t *tcp,
  start_tchgp = (struct tchg_t *) __my_malloc(sizeof(struct tchg_t));
  start_tchgp->chgu.chgtcp = tcp;
  start_tchgp->oldval_ofs = 0;
+ start_tchgp->recent = NULL;
  start_tchgp->lastchg_ofs = 0;
  /* FIXME - why are 2nd later change time and t chg rec unused here */
 
@@ -9721,6 +9723,7 @@ static struct tchg_t *try_add_npp_dpthsrc(struct spcpth_t *pthp,
  start_tchgp = (struct tchg_t *) __my_malloc(sizeof(struct tchg_t));
  start_tchgp->chgu.chgpthp = pthp;
  start_tchgp->oldval_ofs = 0;
+ start_tchgp->recent = NULL;
  start_tchgp->lastchg_ofs = 0;
  
  __cur_npnum = 0;

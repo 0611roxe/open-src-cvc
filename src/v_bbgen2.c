@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 
 /* === INSERT LICENSE === 
 
@@ -638,6 +639,7 @@ extern void  __emit_immed_eval_trifchan(int32);
 extern int32 __gen_tchk_tn(struct chktchg_t *, int32);
 extern int32 __gen_del_tn(int32, void *);
 extern void __emit_timing_check_record(int32);
+extern void __emit_keep_tc_stamp(int32);
 extern void __emit_sched_scalar_mipd(int32, int32, struct net_pin_t *);
 extern void __emit_sched_vec_mipd_bit(int32, int32, int32);
 extern void __emit_eval_tran_drvr_1bit(int32, int32);
@@ -5463,6 +5465,7 @@ static void gen_np_timechg(struct net_pin_t *npp, struct net_t *np)
    no_change_bbp = __alloc_bblk(FALSE);
    gen_filter_bitchange(res_ti, tchgp->oldval_ofs, tcp->startedge, 
     tcp->startcondx, no_change_bbp);
+   if (tchgp->recent) __emit_keep_tc_stamp(__gen_npp_adr_tn(npp));
    gen_assign_simtime_to_lasttime(tchgp->lastchg_ofs);
    __start_bblk(no_change_bbp);
    break;

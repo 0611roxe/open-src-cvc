@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 /* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
@@ -5953,6 +5954,38 @@ extern int32 __scal_stfilter_dce_chg(struct net_t *np, byte *dcesbp,
  * TIMING CHECK SIMULATION ROUTINES
  */
 
+/* Keep only distinct, unexpired edges preceding the fast last-change
+ * slot. An ordinary period longer than the window needs no node. */
+static void expire_tc_stamps(struct tc_window *w, int32 reset)
+{
+ struct tc_stamp *p;
+ while ((p = w->first) != NULL)
+  {
+   if (!reset && __simtime - p->time < w->upper) break;
+   w->first = p->next;
+   __my_free(p, sizeof(*p));
+  }
+ if (!w->first) w->last = NULL;
+}
+
+extern void __asl_keep_tc_stamp(struct net_pin_t *npp)
+{
+ struct tchg_t *chg = npp->elnpp.etchgp;
+ struct tc_window *w = &chg->recent[get_inum_()];
+ struct tc_stamp *p;
+ word64 prev;
+ if (!w->upper) return;
+ prev = *((word64 *) &__idp[chg->lastchg_ofs]);
+ if (w->first) expire_tc_stamps(w, prev == 0 || prev > __simtime);
+ if (!prev || prev == __simtime || __simtime - prev >= w->upper) return;
+ p = (struct tc_stamp *) __my_malloc(sizeof(*p));
+ p->time = prev;
+ p->next = NULL;
+ if (w->last) w->last->next = p;
+ else w->first = p;
+ w->last = p;
+}
+
 /*
  * process some time change record net pin record
  * action depends on npp subtype
@@ -5990,6 +6023,7 @@ extern void __process_npp_timofchg(struct net_t *np, struct net_pin_t *npp)
    if (!filter_bitchange(new_eval, tchgp->oldval_ofs, tcp->startedge,
     tcp->startcondx)) break;
 
+   if (tchgp->recent) __asl_keep_tc_stamp(npp);
    w64p = (word64 *) &(__idp[tchgp->lastchg_ofs]);
    *w64p = __simtime;
 
@@ -6257,6 +6291,19 @@ extern void __process_all_tchk_violations(void)
    w64p = (word64 *) &(__idp[chgp->lastchg_ofs]);
    reftim = *w64p;
    diff = __simtime - reftim;
+   if (chgp->recent)
+    {
+     struct tc_window *w = &chgp->recent[get_inum_()];
+     if (w->first && diff <= w->lower)
+      {
+       expire_tc_stamps(w, FALSE);
+       if (w->first && __simtime - w->first->time > w->lower)
+        {
+         reftim = w->first->time;
+         diff = __simtime - reftim;
+        }
+      }
+    }
    /* notice no edge globals set but error before here if not simple delay */
    lim2 = 0ULL;
    switch ((byte) tcp->tchktyp) {

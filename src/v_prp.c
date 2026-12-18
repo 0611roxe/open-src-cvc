@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 /* LOCAL CVC FIX 2026-12-17: native timing pins. */
 
 /* === INSERT LICENSE ===
@@ -7361,6 +7362,50 @@ done:
  * SJM 08-08-07 - moving net and idp location offset assigning to last
  * prep sim step
  */
+/* A negative limit moves one boundary past the sampling edge. A newer
+ * start event can therefore be too recent while an older one still hits.
+ * Only enable history on the active half of that check. */
+static void prep_tc_windows(struct mod_t *mdp)
+{
+ struct net_pin_t *npp;
+ struct tchg_t *chg;
+ struct tchk_t *tc;
+ struct tc_window *w;
+ int32 ni, i, first;
+ word64 a, b;
+
+ if (mdp->mspfy == NULL) return;
+ for (ni = 0; ni < mdp->mnnum; ni++)
+  for (npp = mdp->mnets[ni].nlds; npp != NULL; npp = npp->npnxt)
+   {
+    if (npp->npntyp != NP_TCHG || npp->chgsubtyp != NPCHG_TCSTART) continue;
+    chg = npp->elnpp.etchgp;
+    chg->recent = NULL;
+    tc = chg->chgu.chgtcp;
+    first = tc->tc_supofsuphld || tc->tchktyp == TCHK_RECREM;
+    if (tc->tc_supofsuphld || tc->tc_recofrecrem)
+     tc = (struct tchk_t *) tc->tclim_du.pdels;
+    else if (tc->tchktyp != TCHK_SETUPHOLD && tc->tchktyp != TCHK_RECREM)
+     continue;
+    if (!tc->sdf_neg_limits) continue;
+    for (i = 0; i < mdp->flatinum; i++)
+     {
+      if (tc->sdf_neg_limits[i] != (first ? 2 : 1)) continue;
+      a = __get_del_inum(tc->tclim_du, tc->tc_delrep, i);
+      b = __get_del_inum(tc->tclim2_du, tc->tc_delrep2, i);
+      if ((first ? a <= b : b <= a)) continue;
+      if (!chg->recent)
+       {
+        chg->recent = (struct tc_window *) __my_malloc(mdp->flatinum*sizeof(*w));
+        memset(chg->recent, 0, mdp->flatinum*sizeof(*w));
+       }
+      w = &chg->recent[i];
+      w->lower = first ? b : a;
+      w->upper = first ? a : b;
+     }
+   }
+}
+
 static void prep_idp_area(void)
 {
  struct mod_t *mdp;
@@ -7383,7 +7428,7 @@ static void prep_idp_area(void)
   }
  
  for (mdp = __modhdr; mdp != NULL; mdp = mdp->mnxt)
-  prep_delayed_pins(mdp);
+  { prep_delayed_pins(mdp); prep_tc_windows(mdp); }
  if (__pv_err_cnt != 0) return;
 
  /* build the compile time net changes and time events */

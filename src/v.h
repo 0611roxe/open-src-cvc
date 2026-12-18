@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
 
 /* === INSERT LICENSE ===
@@ -3699,10 +3700,19 @@ union tchg_u {
 };
 
 /* time of last chg net pin record - np from context, bit from npp rec. */
+struct tc_stamp {
+ word64 time;
+ struct tc_stamp *next;
+};
+struct tc_window {
+ word64 lower, upper;
+ struct tc_stamp *first, *last;
+};
 struct tchg_t {
  union tchg_u chgu;           /* union pointer to associated master */
  size_t oldval_ofs;           /* idp ofs of value of source bit */
  size_t lastchg_ofs;          /* last chg idp ofs time for 1 bit */
+ struct tc_window *recent; /* per-instance, only for a displaced window */
 };
 
 /* time check change record - access tchk record thru start change */

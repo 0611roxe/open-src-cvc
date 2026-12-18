@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-17: retain start edges inside signed timing windows. */
 
 /* === INSERT LICENSE ===
 
@@ -3578,6 +3579,7 @@ struct asl_info_t __aslinfo[] = {
  {ASL_SCHED_SCALAR_MIPD_CONST, "__asl_sched_scalar_mipd_const", FALSE, RE_VOID, 
   {A_RPTR} },
 // extern void __asl_timing_check_record(struct chktchg_t *chkchgp)
+ {ASL_KEEP_TC_STAMP, "__asl_keep_tc_stamp", TRUE, RE_VOID, {A_RPTR} },
  {ASL_TIMING_CHECK_RECORD, "__asl_timing_check_record", TRUE, RE_VOID, 
   {A_RPTR} },
 // void __asl_sched_proc_delay_nt(struct st_t *, void *, struct tev_t *)
@@ -4157,6 +4159,7 @@ extern int32 __get_asl_insn_retsiz(struct insn_t *ip, int32 *opand_bytsiz)
   case ASL_SCHD_ST_1PTHWIREBIT:
   case ASL_SCHD_SCALAR_1PTHWIREBIT:
   case ASL_SCHD_1PTHWIREBIT_NOMSG:
+  case ASL_KEEP_TC_STAMP:
   case ASL_TIMING_CHECK_RECORD:
   case ASL_EVAL_TRANIF_LD:
   case ASL_EXEC_QC_ASSIGN:
