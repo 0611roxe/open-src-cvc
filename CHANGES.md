@@ -1,4 +1,7 @@
 # Changes made in this fork of CVC
+## 19/12/2026
+- Resolve escaped dollar signs inside SDF instance and port names while preserving leading escapes.
+
 ## 15/03/2026
 - update install receipe, don't install 64b version to `cvc` but to `cvc64`, this better lines up with cocotb makefile expectations
 

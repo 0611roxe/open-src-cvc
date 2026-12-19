@@ -1,4 +1,5 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
+/* LOCAL CVC FIX 2026-12-19: decode escaped dollar signs inside SDF names. */
 /* LOCAL CVC FIX 2026-12-17: opt-in balancing of signed absolute propagation delays. */
 /* LOCAL CVC FIX 2026-12-17: native delayed timing pins. */
 /* LOCAL CVC FIX 2026-12-16 - signed SDF setuphold windows. */
@@ -7713,6 +7714,10 @@ comp_non_sel:
  if (isdigit(s1[0])) nd_escver_id = TRUE; 
  for (chp = s1, chp2 = verid; *chp != '\0'; chp++) 
   {
+   /* An embedded dollar is legal in a simple Verilog identifier. Skip
+    * its SDF escape before classifying this path component. A leading
+    * escaped dollar still requires a Verilog escaped identifier. */
+   if (chp != s1 && *chp == '\\' && chp[1] == '$') chp++;
    if (sdf_ctab[*chp & 0x7f] != 0) nd_escver_id = TRUE;
    *chp2++ = *chp;
    if (chp2 - verid >= IDLEN - 1)
