@@ -1,5 +1,6 @@
 /* Copyright (c) 1991-2014 Tachyon Design Automation Corp. */
 
+/* LOCAL CVC FIX 2026-12-19: handle $fatal without arguments and report failure. */
 /* === INSERT LICENSE ===
 
 OSS CVC dual licensing modified Artistic Open Source Software License
@@ -6324,7 +6325,6 @@ extern struct st_t *__exec_stsk(struct st_t *stp, struct sy_t *tsyp,
  struct systsk_t *stbp;
  struct strblst_t *strblp;
  struct expr_t *argvx;
- struct xstk_t *xsp;
  char *chp;
 
  stbp = tsyp->el.esytbp;
@@ -6866,7 +6866,7 @@ finish:
    if (__pv_err_cnt != 0 || __pv_warn_cnt != 0 || __inform_cnt != 0)
     __cv_msg("  There were %d error(s), %d warning(s), and %d inform(s).\n",
      __pv_err_cnt, __pv_warn_cnt, __inform_cnt);
-   __my_exit(0, TRUE);
+   __my_exit(stbp->stsknum == STN_FATAL ? 1 : 0, TRUE);
   case STN_STOP:
    if (__no_iact)
     {
@@ -7012,30 +7012,21 @@ finish:
    break;
   case STN_FATAL:
    __pv_err_cnt++;
-   argvx = tkcp->targs->lu.x;
-   xsp = __eval_xpr(argvx);
-   /* if first value is 0, 1, 2 - this is the exit value.  Otherwise print */
-   /* the value as it was passed to a $display */
-   if (vval_is0_(xsp->bp, xsp->xslen))
+   /* The optional finish number controls diagnostic detail only. */
+   stav = 1;
+   argvx = tkcp->targs;
+   if (argvx != NULL)
     {
-     wval = xsp->ap[0];
-     if (wval >= 0 && wval <= 2) 
+     if (argvx->lu.x->optyp == OPEMPTY) argvx = argvx->ru.x;
+     else if (!argvx->lu.x->is_string
+      && __get_eval_word(argvx->lu.x, &wval) && wval <= 2)
       {
-       exec_severity_disp(stp, stbp->stsknum, tkcp->targs->ru.x, "$fatal");
-       stav = wval;
+       stav = (int32) wval;
+       argvx = argvx->ru.x;
       }
-     else
-      {
-       stav = 0;
-       exec_severity_disp(stp, stbp->stsknum, tkcp->targs, "$fatal");
-      }
+     else stav = 0;
     }
-   else 
-    {
-     stav = 0;
-     exec_severity_disp(stp, stbp->stsknum, tkcp->targs, "$fatal");
-    }
-   /* now exit like a normal $finish */
+   exec_severity_disp(stp, stbp->stsknum, argvx, "$fatal");
    chp = "$fatal";
    goto finish;
    break;

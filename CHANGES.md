@@ -1,5 +1,6 @@
 # Changes made in this fork of CVC
 ## 19/12/2026
+- Handle argumentless `$fatal` and exit with status 1 on fatal simulation errors.
 - Resolve escaped dollar signs inside SDF instance and port names while preserving leading escapes.
 
 ## 15/03/2026
