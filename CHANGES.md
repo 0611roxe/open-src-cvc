@@ -1,7 +1,16 @@
 # Changes made in this fork of CVC
+
 ## 19/12/2026
-- Handle argumentless `$fatal` and exit with status 1 on fatal simulation errors.
+- Handle `$fatal;` and `$fatal()` without crashing. All `$fatal` calls now exit with status 1. Normal `$finish` still exits with status 0.
 - Resolve escaped dollar signs inside SDF instance and port names while preserving leading escapes.
+
+## 18/12/2026
+- Preserve `posedge` and `negedge` when matching SDF timing checks so each edge receives its own limit.
+- Keep signed setup and hold limits per instance and check both boundaries of the violation window.
+- Drive the optional delayed reference and data signals of `$setuphold` and `$recrem` per instance and edge. Correct recovery and removal port ordering and match conditional three-state paths by polarity.
+- Retain earlier transitions inside timing windows with negative limits so a later transition cannot hide a violation in either compiled or interpreted simulation.
+- Add the opt-in `+sdfbalance` option for static, scalar SDF `ABSOLUTE` paths. It redistributes negative `INTERCONNECT` and `IOPATH` delays across adjacent arcs and rejects annotation if those arcs lack sufficient delay.
+- Honor `timestamp_condition` and `timecheck_condition` alongside `&&&` in `$setuphold` and `$recrem`. Run processes triggered by notifier changes in the same time slot.
 
 ## 15/03/2026
 - update install receipe, don't install 64b version to `cvc` but to `cvc64`, this better lines up with cocotb makefile expectations
